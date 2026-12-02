@@ -2,7 +2,7 @@
 
 Scope: owner approved offline remediation only. No external JSON, Binance requests, credentials, backtesting, paper/testnet/live orders, deployment, Docker or spending.
 
-- F076-01: pin verification at internal parser entry, in addition to existing gateways; regression proposed. No external admission.
+- F076-01: pin verification at a dedicated restricted parser entry used by both runtime gateways; structural utility remains untrusted for invented negative tests. BTC-077A corrects the layer conflation responsible for 19 CI errors. No external admission.
 - F076-02: deferred; no transport implementation authorized. Future separately approved design must cover TLS verification, destination allowlisting, DNS/SSRF, redirects, bounded bodies and decompression, timeouts, retries and rate limits.
 - F076-03: exact Decimal validation of bounded ASCII fixed-point strings replaces float validation. Fixed synthetic clock retained intentionally; authentic candle finality remains unresolved.
 - F076-04: residual same-process arbitrary code execution risk remains. Pins are not isolation. Future isolation design needs separate review.
