@@ -3,6 +3,7 @@ import multiprocessing
 import hashlib
 import json
 import time
+import ctypes
 from .r1_offline_transport_policy import build_request, simulate_transport, simulate_attempt_sequence
 from .r1_offline_http_response import invented_response, review_invented_response, security_decision
 from .r1_pinned_fixture_integrity import assert_registered_invented_bytes
@@ -81,11 +82,8 @@ def _report_digest(report):
 
 
 def _worker(interval, sender):
-    try:
-        report = _fixed_report(interval)
-        sender.send_bytes(_report_digest(report))
-    finally:
-        sender.close()
+    report = _fixed_report(interval)
+    sender[:] = _report_digest(report)
 
 
 def run_fixed_worker(interval, *, shutdown=False):
@@ -96,33 +94,21 @@ def run_fixed_worker(interval, *, shutdown=False):
         raise PermissionError("SHUTDOWN")
     _check_gate()
     expected = _fixed_report(interval)
-    receiver = sender = process = None
+    process = None
     started = False
     try:
         ctx = multiprocessing.get_context("spawn")
-        receiver, sender = ctx.Pipe(duplex=False)
+        sender = ctx.RawArray(ctypes.c_ubyte, 64)
         process = ctx.Process(target=_worker, args=(interval, sender), daemon=True)
         if time.monotonic() >= deadline:
             raise PermissionError("WORKER_FAILED_OR_TIMEOUT")
         process.start()
         started = True
-        sender.close()
         process.join(max(0, deadline - time.monotonic()))
         if process.is_alive() or process.exitcode != 0 or time.monotonic() >= deadline:
             raise PermissionError("WORKER_FAILED_OR_TIMEOUT")
-        if not receiver.poll(0):
-            raise PermissionError("WORKER_RESULT_MISSING")
-        if receiver.recv_bytes(64) != _report_digest(expected):
+        if bytes(sender) != _report_digest(expected):
             raise PermissionError("WORKER_RESULT_MISMATCH")
-        # A closed pipe must reach EOF, not a second frame.
-        if not receiver.poll(0):
-            raise PermissionError("WORKER_PIPE_NOT_CLOSED")
-        try:
-            receiver.recv_bytes(64)
-        except EOFError:
-            pass
-        else:
-            raise PermissionError("WORKER_EXTRA_RESULT")
         _check_gate()
         if time.monotonic() >= deadline:
             raise PermissionError("WORKER_FAILED_OR_TIMEOUT")
@@ -130,20 +116,14 @@ def run_fixed_worker(interval, *, shutdown=False):
     except (OSError, EOFError, RuntimeError, ValueError) as exc:
         raise PermissionError("WORKER_IO_OR_START_FAILED") from exc
     finally:
-        try:
-            if process is not None:
-                if started or process.pid is not None:
-                    if process.is_alive():
-                        process.kill()
-                        process.join(1)
-                    if process.is_alive():
-                        raise PermissionError("WORKER_CLEANUP_FAILED")
-                process.close()
-        finally:
-            if sender is not None:
-                sender.close()
-            if receiver is not None:
-                receiver.close()
+        if process is not None:
+            if started or process.pid is not None:
+                if process.is_alive():
+                    process.kill()
+                    process.join(1)
+                if process.is_alive():
+                    raise PermissionError("WORKER_CLEANUP_FAILED")
+            process.close()
 
 
 def execute_external(*args, **kwargs):
