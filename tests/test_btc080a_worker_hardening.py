@@ -1,12 +1,18 @@
 import unittest
 from unittest.mock import patch, MagicMock
 from btc_engine import r1_integrated_offline_boundary as p
-from btc_engine.r1_offline_http_response import security_decision
+from btc_engine.r1_offline_http_response import security_decision, invented_response
 
 
 class BTC080AHardeningTests(unittest.TestCase):
     def test_gate_schema(self):
         good = security_decision()
+        body = invented_response("1h")["body"]
+        meta = dict(answers=("8.8.8.8",), peer="8.8.8.8", tls_verified=True,
+                    tls_hostname="api.binance.com", status=200, redirected=False,
+                    content_type="application/json", encoding="identity", connect_ms=100, read_ms=200)
+        attempts = ((meta, body, "success"),)
+        self.assertEqual(p.verify_sequence("1h", attempts, shutdown=False)["candle_count"], 3)
         for bad in ({}, dict(good, extra=False), dict(good, live_spot_authorized=0),
                     dict(good, real_http_client_implemented=True),
                     dict(good, decision="GO_LIVE"),
@@ -14,7 +20,7 @@ class BTC080AHardeningTests(unittest.TestCase):
             with self.subTest(bad=bad), patch.object(p, "security_decision", return_value=bad):
                 with patch.object(p, "review_invented_response") as parser:
                     with self.assertRaises(PermissionError):
-                        p.verify_sequence("1h", (), shutdown=False)
+                        p.verify_sequence("1h", attempts, shutdown=False)
                     parser.assert_not_called()
 
     def test_report_digest_binds_fields(self):
@@ -24,14 +30,14 @@ class BTC080AHardeningTests(unittest.TestCase):
 
     def fake_worker(self):
         ctx = MagicMock()
-        receiver, sender, process = MagicMock(), MagicMock(), MagicMock()
-        ctx.Pipe.return_value = receiver, sender
+        receiver, sender, process = MagicMock(), bytearray(64), MagicMock()
+        ctx.RawArray.return_value = sender
+        process.start.side_effect = lambda: sender.__setitem__(slice(None), p._report_digest(p._fixed_report("1h")))
         ctx.Process.return_value = process
         process.is_alive.return_value = False
         process.exitcode = 0
         process.pid = 123
-        receiver.poll.return_value = True
-        receiver.recv_bytes.side_effect = [p._report_digest(p._fixed_report("1h")), EOFError()]
+
         return ctx, receiver, sender, process
 
     def test_worker_success_and_cleanup(self):
@@ -39,7 +45,6 @@ class BTC080AHardeningTests(unittest.TestCase):
         with patch.object(p.multiprocessing, "get_context", return_value=ctx):
             self.assertEqual(p.run_fixed_worker("1h"), p._fixed_report("1h"))
         process.close.assert_called_once()
-        receiver.close.assert_called_once()
 
     def test_worker_start_failure(self):
         ctx, receiver, sender, process = self.fake_worker()
@@ -48,8 +53,8 @@ class BTC080AHardeningTests(unittest.TestCase):
         with patch.object(p.multiprocessing, "get_context", return_value=ctx):
             with self.assertRaises(PermissionError):
                 p.run_fixed_worker("1h")
-        receiver.close.assert_called_once()
-        sender.close.assert_called_once()
+        process.close.assert_called_once()
+        self.assertEqual(sender, bytearray(64))
 
     def test_worker_crash(self):
         ctx, receiver, sender, process = self.fake_worker()
@@ -57,7 +62,7 @@ class BTC080AHardeningTests(unittest.TestCase):
         with patch.object(p.multiprocessing, "get_context", return_value=ctx):
             with self.assertRaises(PermissionError):
                 p.run_fixed_worker("1h")
-        receiver.recv_bytes.assert_not_called()
+        process.close.assert_called_once()
 
     def test_worker_timeout_killed(self):
         ctx, receiver, sender, process = self.fake_worker()
@@ -68,22 +73,17 @@ class BTC080AHardeningTests(unittest.TestCase):
         process.kill.assert_called_once()
 
     def test_worker_missing_wrong_oversized_extra(self):
-        for case in ("missing", "wrong", "oversized", "extra", "eof"):
+        # Fixed-size storage eliminates message framing. Simulate incomplete,
+        # malformed and wrong writes; no valid digest may be returned.
+        for payload in (b"", b"x"*64, b"a"*63, b"a"*65, b"\xff"*64):
             ctx, receiver, sender, process = self.fake_worker()
-            if case == "missing":
-                receiver.poll.return_value = False
-            elif case == "wrong":
-                receiver.recv_bytes.side_effect = [b"x"*64]
-            elif case == "oversized":
-                receiver.recv_bytes.side_effect = OSError("bad message length")
-            elif case == "extra":
-                receiver.recv_bytes.side_effect = [p._report_digest(p._fixed_report("1h")), b"x"]
-            else:
-                receiver.recv_bytes.side_effect = EOFError()
-            with self.subTest(case=case), patch.object(p.multiprocessing, "get_context", return_value=ctx):
+            def write():
+                sender[:] = payload
+            process.start.side_effect = write
+            with self.subTest(payload=payload), patch.object(p.multiprocessing, "get_context", return_value=ctx):
                 with self.assertRaises(PermissionError):
                     p.run_fixed_worker("1h")
-            receiver.close.assert_called_once()
+            process.close.assert_called_once()
 
     def test_deadline_before_start(self):
         ctx, receiver, sender, process = self.fake_worker()
@@ -99,4 +99,4 @@ class BTC080AHardeningTests(unittest.TestCase):
         with patch.object(p.multiprocessing, "get_context", return_value=ctx):
             with self.assertRaisesRegex(PermissionError, "WORKER_CLEANUP_FAILED"):
                 p.run_fixed_worker("1h")
-        receiver.close.assert_called_once()
+        process.close.assert_not_called()
