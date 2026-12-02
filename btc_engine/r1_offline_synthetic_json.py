@@ -6,7 +6,8 @@ The restricted fixture gateway refuses all unregistered input byte streams.
 """
 import hashlib
 import json
-import math
+import re
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 
 from .r1_pinned_fixture_integrity import assert_registered_invented_bytes
@@ -51,15 +52,17 @@ def _finite_nonnegative_number(value):
     if type(value) is not str or not value or len(value) > 30:
         raise ValueError("INVALID_DECIMAL_FIELD")
     try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value) is None:
+            raise ValueError("INVALID_DECIMAL_FIELD")
+        number = Decimal(value)
+    except (TypeError, ValueError, InvalidOperation):
         raise ValueError("INVALID_DECIMAL_FIELD") from None
-    if not math.isfinite(number) or number < 0:
+    if not number.is_finite() or number < 0:
         raise ValueError("INVALID_DECIMAL_FIELD")
     return number
 
 def _validate_json_klines(raw, interval):
-    """Internal structural validation, not an API to admit outside datasets."""
+    """Untrusted structural utility for invented negative tests; never an admission API."""
     if interval not in PERIODS or type(raw) is not bytes or len(raw) > MAX_PAYLOAD_BYTES:
         raise ValueError("INVALID_FIXTURE_INPUT")
     try:
@@ -100,6 +103,11 @@ def _validate_json_klines(raw, interval):
         result.append(row[0])
     return result
 
+def _validate_pinned_json_klines(raw, interval):
+    """Restricted runtime boundary: verify provenance before structural parsing."""
+    assert_registered_invented_bytes(interval, raw)
+    return _validate_json_klines(raw, interval)
+
 def review_frozen_fixture(interval, supplied_bytes=None):
     """Only frozen exact-match invented payloads are admitted. No external IO."""
     if interval not in PERIODS:
@@ -115,7 +123,7 @@ def review_frozen_fixture(interval, supplied_bytes=None):
         assert_registered_invented_bytes(interval, supplied_bytes)
     except PermissionError:
         raise PermissionError("NOT_A_FROZEN_SYNTHETIC_FIXTURE") from None
-    opens = _validate_json_klines(supplied_bytes, interval)
+    opens = _validate_pinned_json_klines(supplied_bytes, interval)
     return {
         "fixture": interval,
         "synthetic_only": True,
