@@ -6,7 +6,8 @@ The restricted fixture gateway refuses all unregistered input byte streams.
 """
 import hashlib
 import json
-import math
+import re
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timezone
 
 from .r1_pinned_fixture_integrity import assert_registered_invented_bytes
@@ -51,10 +52,12 @@ def _finite_nonnegative_number(value):
     if type(value) is not str or not value or len(value) > 30:
         raise ValueError("INVALID_DECIMAL_FIELD")
     try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError):
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", value) is None:
+            raise ValueError("INVALID_DECIMAL_FIELD")
+        number = Decimal(value)
+    except (TypeError, ValueError, InvalidOperation):
         raise ValueError("INVALID_DECIMAL_FIELD") from None
-    if not math.isfinite(number) or number < 0:
+    if not number.is_finite() or number < 0:
         raise ValueError("INVALID_DECIMAL_FIELD")
     return number
 
@@ -62,6 +65,7 @@ def _validate_json_klines(raw, interval):
     """Internal structural validation, not an API to admit outside datasets."""
     if interval not in PERIODS or type(raw) is not bytes or len(raw) > MAX_PAYLOAD_BYTES:
         raise ValueError("INVALID_FIXTURE_INPUT")
+    assert_registered_invented_bytes(interval, raw)
     try:
         data = json.loads(raw)
     except (UnicodeError, ValueError, TypeError):
