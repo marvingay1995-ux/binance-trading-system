@@ -10,7 +10,7 @@ from types import MappingProxyType
 
 from .r1_pinned_fixture_integrity import assert_registered_invented_bytes
 from .r1_offline_synthetic_json import (
-    PERIODS, SYNTHETIC_FIXTURES, _validate_json_klines, authorization_record,
+    PERIODS, SYNTHETIC_FIXTURES, _validate_pinned_json_klines, authorization_record,
 )
 from .r1_offline_parser_security_review import review_record as btc070_review
 
@@ -75,7 +75,7 @@ def review_invented_response(interval, envelope=None, *, as_of_ms=SYNTHETIC_AS_O
         raise PermissionError("UNREGISTERED_BODY_DENIED") from None
     if hashlib.sha256(body).digest() != hashlib.sha256(expected).digest():
         raise PermissionError("UNREGISTERED_BODY_DENIED")
-    opens = _validate_json_klines(body, interval)
+    opens = _validate_pinned_json_klines(body, interval)
     # Only approved UTC synthetic as-of timestamp. Prevent unclosed candles
     # relative to this fixed clock; no wall-clock or live timestamp support.
     last_close_exclusive = opens[-1] + PERIODS[interval]
