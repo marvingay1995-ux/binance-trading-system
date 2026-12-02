@@ -62,10 +62,9 @@ def _finite_nonnegative_number(value):
     return number
 
 def _validate_json_klines(raw, interval):
-    """Internal structural validation, not an API to admit outside datasets."""
+    """Untrusted structural utility for invented negative tests; never an admission API."""
     if interval not in PERIODS or type(raw) is not bytes or len(raw) > MAX_PAYLOAD_BYTES:
         raise ValueError("INVALID_FIXTURE_INPUT")
-    assert_registered_invented_bytes(interval, raw)
     try:
         data = json.loads(raw)
     except (UnicodeError, ValueError, TypeError):
@@ -104,6 +103,11 @@ def _validate_json_klines(raw, interval):
         result.append(row[0])
     return result
 
+def _validate_pinned_json_klines(raw, interval):
+    """Restricted runtime boundary: verify provenance before structural parsing."""
+    assert_registered_invented_bytes(interval, raw)
+    return _validate_json_klines(raw, interval)
+
 def review_frozen_fixture(interval, supplied_bytes=None):
     """Only frozen exact-match invented payloads are admitted. No external IO."""
     if interval not in PERIODS:
@@ -119,7 +123,7 @@ def review_frozen_fixture(interval, supplied_bytes=None):
         assert_registered_invented_bytes(interval, supplied_bytes)
     except PermissionError:
         raise PermissionError("NOT_A_FROZEN_SYNTHETIC_FIXTURE") from None
-    opens = _validate_json_klines(supplied_bytes, interval)
+    opens = _validate_pinned_json_klines(supplied_bytes, interval)
     return {
         "fixture": interval,
         "synthetic_only": True,
