@@ -1,5 +1,4 @@
 import unittest
-import dataclasses
 import ssl
 from unittest.mock import Mock, patch
 from btc_engine import r1_transport_contract as c
@@ -155,7 +154,7 @@ class BTC088ContractAdversarial(unittest.TestCase):
 
     def test_context_configuration_without_tls(self):
         context = Mock(options=0)
-        with patch.dict(t.os.environ,{},clear=True), patch.object(t.ssl,"SSLContext",return_value=context) as factory:
+        with patch.object(t.os,"environ",{}), patch.object(t.ssl,"SSLContext",return_value=context) as factory:
             self.assertIs(t._build_context(),context)
         factory.assert_called_once_with(ssl.PROTOCOL_TLS_CLIENT)
         self.assertEqual(context.verify_mode,ssl.CERT_REQUIRED)
@@ -166,7 +165,7 @@ class BTC088ContractAdversarial(unittest.TestCase):
 
     def test_trust_override_denied_before_context(self):
         for name in ("SSL_CERT_FILE","SSL_CERT_DIR","SSLKEYLOGFILE"):
-            with patch.dict(t.os.environ,{name:"invented"}), patch.object(t.ssl,"SSLContext") as factory:
+            with patch.object(t.os,"environ",{name:"invented"}), patch.object(t.ssl,"SSLContext") as factory:
                 with self.assertRaises(c.PolicyError):
                     t._build_context()
                 factory.assert_not_called()
