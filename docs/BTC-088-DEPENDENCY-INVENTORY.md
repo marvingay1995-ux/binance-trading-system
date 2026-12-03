@@ -1,0 +1,2 @@
+# BTC-088 dependency inventory
+New code uses Python standard library ipaddress and existing repository modules; tests use unittest. No new third-party dependency or manifest change. Existing transitive dependencies and interpreter version require inventory verification before operational approval. No vulnerability scan performed; no claim of absence of vulnerabilities. Linux isolation privileges, platform, test ports and resource enforcement remain unresolved. No actual transport execution authorized.
