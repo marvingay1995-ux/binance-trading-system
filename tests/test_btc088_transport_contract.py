@@ -240,3 +240,252 @@ class BTC088ContractAdversarial(unittest.TestCase):
         record = c.failure_record(HostileError("invented rejected payload"))
         self.assertEqual(record["code"],"INTERNAL_FAILURE")
         self.assertFalse(record["raw_retained"])
+
+
+class BTC088CanonicalQuery(unittest.TestCase):
+    def spec(self, interval="1h"):
+        return c.build(interval,1440006000)
+
+    def query_value(self, index, value, key=None):
+        spec = self.spec()
+        query = list(spec[4])
+        query[index] = (query[index][0] if key is None else key,value)
+        return spec[:4]+(tuple(query),)
+
+    def rejected(self, spec):
+        codes = {"REQUEST_SHAPE","REQUEST_TYPES","REQUEST_QUERY_SHAPE",
+                 "REQUEST_QUERY_TYPES","REQUEST_SCOPE","REQUEST_QUERY","REQUEST_TIME"}
+        for function in (c.fixed_spec,c.serialize):
+            with self.assertRaises(c.PolicyError) as caught:
+                function(spec)
+            self.assertEqual(len(caught.exception.args),1)
+            self.assertIn(caught.exception.args[0],codes)
+            self.assertIsNone(caught.exception.__cause__)
+            self.assertIsNone(caught.exception.__context__)
+
+    def hostile(self, calls):
+        class Hostile:
+            def denied(self,*args,**kwargs):
+                calls.append("HOOK")
+                raise AssertionError("input hook executed")
+            __str__ = __repr__ = __eq__ = __ne__ = __int__ = __index__ = __bool__ = denied
+            __len__ = __iter__ = __getitem__ = denied
+        return Hostile()
+
+    def test_reported_symbol_subclass_rejected_without_conversion(self):
+        calls = []
+        class Symbol(str):
+            def __str__(self):
+                calls.append("STR")
+                return "ETHUSDT"
+        self.rejected(self.query_value(0,Symbol("BTCUSDT")))
+        self.assertEqual(calls,[])
+
+    def test_equality_spoofing_query_keys_never_compared(self):
+        calls = []
+        class Key:
+            def __eq__(self,other):
+                calls.append("EQ")
+                return True
+            def __str__(self):
+                calls.append("STR")
+                return "unexpected"
+        original = self.spec()
+        for index in range(4):
+            with self.subTest(index=index):
+                self.rejected(self.query_value(index,original[4][index][1],Key()))
+        self.assertEqual(calls,[])
+
+    def test_query_key_string_subclasses_rejected(self):
+        calls = []
+        class Key(str):
+            def __eq__(self,other):
+                calls.append("EQ")
+                return True
+            def __str__(self):
+                calls.append("STR")
+                return "unexpected"
+        spec = self.spec()
+        for index,(key,value) in enumerate(spec[4]):
+            self.rejected(self.query_value(index,value,Key(key)))
+        self.assertEqual(calls,[])
+
+    def test_crafted_interval_values_rejected_without_hooks(self):
+        calls = []
+        class Interval(str):
+            def __eq__(self,other):
+                calls.append("EQ")
+                return True
+            def __str__(self):
+                calls.append("STR")
+                return "1m"
+        self.rejected(self.query_value(1,Interval("1h")))
+        self.rejected(self.query_value(1,self.hostile(calls)))
+        self.assertEqual(calls,[])
+
+    def test_outer_string_subclasses_rejected_before_comparison(self):
+        calls = []
+        class Text(str):
+            def __eq__(self,other):
+                calls.append("EQ")
+                raise AssertionError("equality executed")
+            def __str__(self):
+                calls.append("STR")
+                raise AssertionError("conversion executed")
+        spec = self.spec()
+        for index in (0,1,3):
+            changed = list(spec)
+            changed[index] = Text(changed[index])
+            self.rejected(tuple(changed))
+        self.assertEqual(calls,[])
+
+    def test_integer_subclasses_rejected_without_conversion(self):
+        calls = []
+        class Number(int):
+            def denied(self,*args):
+                calls.append("HOOK")
+                raise AssertionError("numeric hook executed")
+            __int__ = __index__ = __str__ = __eq__ = __ne__ = denied
+        spec = self.spec()
+        self.rejected(spec[:2]+(Number(443),)+spec[3:])
+        self.rejected(self.query_value(2,Number(3)))
+        self.rejected(self.query_value(3,Number(1439999999)))
+        self.assertEqual(calls,[])
+
+    def test_boolean_substitutions_rejected_in_numeric_fields(self):
+        spec = self.spec()
+        for value in (True,False):
+            self.rejected(spec[:2]+(value,)+spec[3:])
+            self.rejected(self.query_value(2,value))
+            self.rejected(self.query_value(3,value))
+
+    def test_hostile_objects_rejected_in_every_leaf(self):
+        calls = []
+        spec = self.spec()
+        for index in range(4):
+            changed = list(spec)
+            changed[index] = self.hostile(calls)
+            self.rejected(tuple(changed))
+            self.rejected(self.query_value(index,self.hostile(calls)))
+            self.rejected(self.query_value(index,spec[4][index][1],self.hostile(calls)))
+        self.assertEqual(calls,[])
+
+    def test_custom_metaclass_equality_never_invoked(self):
+        calls = []
+        class Meta(type):
+            def __eq__(self,other):
+                calls.append("TYPE_EQ")
+                raise AssertionError("metaclass equality executed")
+            __ne__ = __eq__
+        class Value(metaclass=Meta):
+            def __eq__(self,other):
+                calls.append("VALUE_EQ")
+                return True
+        spec = self.spec()
+        self.rejected((Value(),)+spec[1:])
+        self.rejected(self.query_value(0,Value()))
+        self.assertEqual(calls,[])
+
+    def test_tuple_subclasses_rejected_without_container_hooks(self):
+        calls = []
+        class Container(tuple):
+            def denied(self,*args):
+                calls.append("CONTAINER")
+                raise AssertionError("container hook executed")
+            __len__ = __getitem__ = __iter__ = __eq__ = denied
+        spec = self.spec()
+        self.rejected(Container(spec))
+        self.rejected(spec[:4]+(Container(spec[4]),))
+        for index in range(4):
+            query = list(spec[4])
+            query[index] = Container(query[index])
+            self.rejected(spec[:4]+(tuple(query),))
+        self.assertEqual(calls,[])
+
+    def test_hostile_container_like_objects_not_inspected(self):
+        calls = []
+        spec = self.spec()
+        self.rejected(self.hostile(calls))
+        self.rejected(spec[:4]+(self.hostile(calls),))
+        self.rejected(spec[:4]+((self.hostile(calls),)+spec[4][1:],))
+        self.assertEqual(calls,[])
+
+    def test_malformed_outer_and_query_tuple_structures(self):
+        spec = self.spec()
+        for value in (None,(),spec[:4],spec+("extra",),list(spec)):
+            self.rejected(value)
+        for query in (None,(),spec[4][:3],spec[4]+(("extra",1),),list(spec[4])):
+            self.rejected(spec[:4]+(query,))
+        for pair in (None,(),("symbol",),("symbol","BTCUSDT","extra"),["symbol","BTCUSDT"]):
+            self.rejected(spec[:4]+((pair,)+spec[4][1:],))
+
+    def test_invalid_order_duplicate_and_unknown_keys_rejected(self):
+        spec = self.spec()
+        swapped = (spec[4][1],spec[4][0])+spec[4][2:]
+        self.rejected(spec[:4]+(swapped,))
+        for index in range(4):
+            key = "interval" if index==0 else "symbol"
+            self.rejected(self.query_value(index,spec[4][index][1],key))
+            self.rejected(self.query_value(index,spec[4][index][1],"unknown"))
+
+    def test_wrong_builtin_values_and_types_rejected(self):
+        for index,value in ((0,"ETHUSDT"),(0,b"BTCUSDT"),(1,"1m"),(1,b"1h"),
+                            (2,4),(2,"3"),(2,3.0),(3,"1439999999"),(3,1439999999.0)):
+            self.rejected(self.query_value(index,value))
+        spec = self.spec()
+        for index,value in ((0,"POST"),(1,"binance.com"),(2,80),(2,443.0),(3,"/api/v3/order")):
+            changed = list(spec)
+            changed[index] = value
+            self.rejected(tuple(changed))
+
+    def test_closed_candle_end_time_bounds_and_alignment(self):
+        for interval,period in (("1h",3600000),("4h",14400000)):
+            spec = self.spec(interval)
+            for value in (-1,3*period-2,3*period,253402300800000,10**10000):
+                query = spec[4][:3]+(("endTime",value),)
+                self.rejected(spec[:4]+(query,))
+            for value in (3*period-1,(253402300799999+1)//period*period-1):
+                query = spec[4][:3]+(("endTime",value),)
+                self.assertEqual(c.fixed_spec(spec[:4]+(query,))[4][3][1],value)
+
+    def test_sanitized_errors_do_not_encode_or_echo_rejected_input(self):
+        secret_marker = "INVENTED_REJECTED_INPUT\r\nHost: other"
+        with patch.object(c,"urlencode",side_effect=AssertionError("encoder reached")) as encoder:
+            self.rejected(self.query_value(0,secret_marker))
+            self.rejected(self.query_value(0,"BTCUSDT",secret_marker))
+            encoder.assert_not_called()
+
+    def test_canonical_output_exact_for_both_intervals(self):
+        for interval in ("1h","4h"):
+            expected = ("GET /api/v3/klines?symbol=BTCUSDT&interval="+interval+
+                "&limit=3&endTime=1439999999 HTTP/1.1\r\nHost: data-api.binance.vision\r\n"
+                "Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n").encode("ascii")
+            self.assertEqual(c.serialize(self.spec(interval)),expected)
+
+    def test_validated_canonical_containers_are_fresh_and_exact_builtins(self):
+        spec = self.spec()
+        canonical = c.fixed_spec(spec)
+        self.assertEqual(canonical,spec)
+        self.assertIsNot(canonical,spec)
+        self.assertIsNot(canonical[4],spec[4])
+        self.assertEqual(tuple(type(v) for v in canonical[:4]),(str,str,int,str))
+        self.assertTrue(all(type(pair) is tuple and type(pair[0]) is str for pair in canonical[4]))
+        self.assertEqual(tuple(type(pair[1]) for pair in canonical[4]),(str,str,int,int))
+
+    def test_encoder_receives_canonical_values_not_input_query(self):
+        spec = self.spec()
+        with patch.object(c,"urlencode",wraps=c.urlencode) as encoder:
+            c.serialize(spec)
+        sent = encoder.call_args.args[0]
+        self.assertIsNot(sent,spec[4])
+        self.assertEqual(sent,(("symbol","BTCUSDT"),("interval","1h"),("limit",3),("endTime",1439999999)))
+
+    def test_existing_builder_input_type_constraints_preserved(self):
+        class Text(str):
+            pass
+        class Number(int):
+            pass
+        for args in ((Text("1h"),1440006000,0),("1h",Number(1440006000),0),
+                     ("1h",1440006000,Number(0)),("1h",True,0),("1h",1440006000,False)):
+            with self.assertRaises(ValueError):
+                c.build(*args)

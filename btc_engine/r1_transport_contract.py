@@ -22,28 +22,44 @@ class TransientTimeout(TimeoutError):
 
 
 def fixed_spec(spec):
-    if type(spec) is not tuple or len(spec) != 5 or spec[:4] != (
-            "GET", "data-api.binance.vision", 443, "/api/v3/klines"):
-        raise PolicyError("REQUEST_SCOPE")
-    if tuple(type(x) for x in spec[:4]) != (str, str, int, str):
+    """Validate the entire primitive graph before equality, arithmetic or coercion.
+
+    Exact-type identity checks deliberately precede comparisons: even equality
+    between type objects can be overloaded by an input's custom metaclass.
+    Return fresh canonical containers, never the caller's request/query tuple.
+    """
+    if type(spec) is not tuple or len(spec) != 5:
+        raise PolicyError("REQUEST_SHAPE")
+    if any(type(value) is not expected for value, expected in
+           zip(spec[:4], (str, str, int, str))):
         raise PolicyError("REQUEST_TYPES")
     query = spec[4]
     if (type(query) is not tuple or len(query) != 4
-            or any(type(pair) is not tuple or len(pair) != 2 for pair in query)
-            or tuple(pair[0] for pair in query) != ("symbol", "interval", "limit", "endTime")
-            or query[0] != ("symbol", "BTCUSDT") or query[1][1] not in ("1h", "4h")
-            or type(query[1][1]) is not str or type(query[2][1]) is not int or query[2][1] != 3
-            or type(query[3][1]) is not int):
+            or any(type(pair) is not tuple or len(pair) != 2 for pair in query)):
+        raise PolicyError("REQUEST_QUERY_SHAPE")
+    if (any(type(pair[0]) is not str for pair in query)
+            or any(type(pair[1]) is not expected for pair, expected in
+                   zip(query, (str, str, int, int)))):
+        raise PolicyError("REQUEST_QUERY_TYPES")
+    # All containers and leaves are now exact built-ins; no input hooks can run.
+    if spec[:4] != ("GET", "data-api.binance.vision", 443, "/api/v3/klines"):
+        raise PolicyError("REQUEST_SCOPE")
+    if (tuple(pair[0] for pair in query) != ("symbol", "interval", "limit", "endTime")
+            or query[0][1] != "BTCUSDT" or query[1][1] not in ("1h", "4h")
+            or query[2][1] != 3):
         raise PolicyError("REQUEST_QUERY")
-    period = 3600000 if query[1][1] == "1h" else 14400000
-    if not 3 * period - 1 <= query[3][1] <= 253402300799999 or (query[3][1] + 1) % period:
+    interval = "1h" if query[1][1] == "1h" else "4h"
+    period = 3600000 if interval == "1h" else 14400000
+    end_time = query[3][1]
+    if not 3 * period - 1 <= end_time <= 253402300799999 or (end_time + 1) % period:
         raise PolicyError("REQUEST_TIME")
-    return spec
+    return ("GET", "data-api.binance.vision", 443, "/api/v3/klines",
+            (("symbol", "BTCUSDT"), ("interval", interval), ("limit", 3), ("endTime", end_time)))
 
 
 def serialize(spec):
-    fixed_spec(spec)
-    target = "/api/v3/klines?" + urlencode(spec[4])
+    canonical = fixed_spec(spec)
+    target = "/api/v3/klines?" + urlencode(canonical[4])
     return ("GET " + target + " HTTP/1.1\r\nHost: data-api.binance.vision\r\n"
             "Accept: application/json\r\nAccept-Encoding: identity\r\n"
             "Connection: close\r\n\r\n").encode("ascii")

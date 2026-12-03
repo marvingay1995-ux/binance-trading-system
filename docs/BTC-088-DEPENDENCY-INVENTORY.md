@@ -1,10 +1,10 @@
-# BTC-088A/B/C dependency inventory and static assessment
+# BTC-088A/B/C/E dependency inventory and static assessment
 
 No new third-party dependency, manifest or workflow. Standard-library inventory:
 
 | Component | Dependencies and purpose |
 |---|---|
-| Contract | dataclasses, math, re, urllib.parse: fixed serialization, limits, deadlines. |
+| Contract | dataclasses, math, re, urllib.parse: exact primitive graph validation, fresh canonical fixed serialization, limits and deadlines. No dependency added in E. |
 | Resolver | dataclasses, math, ipaddress, socket; existing public_address. Native constructor dormant, tests replace it. |
 | TLS | hashlib, os, ssl: internal context, trust override rejection, fixed SNI and certificate digest. All context/handshake operations doubled in tests. No API credential variable read. |
 | HTTP | re; existing simulate_budget: bounded parser, byte-channel IO and retry coordinator. No proxy/redirect transport library. |
@@ -46,7 +46,7 @@ external stage needs current dependency/runtime/trust-store vulnerability eviden
 
 | ID | State | Limitation / corrective action |
 |---|---|---|
-| R088A-01 | RESOLVED by BTC-088B | Owner recovered all fifteen definitions; C crosswalk records all fifteen offline properties PASS, with operational limitations retained. This does not grant operation or independent security approval. |
+| R088A-01 | RESOLVED by BTC-088B | Definitions recovered. E corrects the D088-01 counterexample to AT088-02; all fifteen offline properties now supported within documented limits. No operational or independent-review approval. |
 | R088A-02 | Platform blocker, fail closed | No native broker or attested isolation/egress/resource/secret-stripping backend. launch/require_isolation always deny. |
 | R088A-03 | Windows blocker, fail closed | Standard-library implementation has no verified restrictive DACL/directory-handle backend. Persistence denies before opening root. |
 | R088A-04 | Operational blocker | Python cannot preempt stalled native/backend IO; no measured hard deadline/group cleanup guarantee. |
@@ -57,6 +57,7 @@ external stage needs current dependency/runtime/trust-store vulnerability eviden
 | R088A-09 | OS failure limitation | fsync/unlink/close errors propagate; failed/unresponsive filesystems can retain partial/published artifacts. Own-inode cleanup is best effort, not an OS-failure durability guarantee. |
 | R088B-01 | RESOLVED in C, code-only | HTTP IO and close ownership separated. Every accepted channel receives one close attempt even after BaseException; primary failure/evidence retained, timeout cleanup failure prevents retry, successful IO cannot hide failed cleanup. EC close/no-retry/sanitization regressions and explicit control-flow review support resolution, not merely green CI. Native close guarantees unverified. |
 | R088B-02 | RESOLVED in C, code-only | Directory ownership immediately protected by outer finally across UUID/name/setup/publication. Exact-once close assertions cover faults and success; atomic no-overwrite/inode-safe block retained. Windows still denies. No unsafe retry after OS close error. |
+| D088-01 | RESOLVED in E, code-only | Prior symbol equality accepted a str subclass that rendered ETHUSDT. Exact identity type gates now precede every value comparison/conversion, including keys and outer leaves. Canonical output is reconstructed from trusted literals and validated exact built-ins. Twenty CQ methods cover the original case and related equality/conversion/shape failures. |
 
 ## BTC-088C remediation evidence and residual limits
 
@@ -89,6 +90,32 @@ operational-security claim is made. All public external entry points still deny;
 no runtime authority/trading limits changed or prohibited operation executed.
 
 Operational controls verified: 0/12. Independent security review: incomplete.
-Code-only recommendation: GO for the two C remediations conditional on verified
-exact-head 690-test Linux CI, not operational approval. Native/external execution
-remains NO-GO and requires separately authorized work and review.
+## BTC-088E reconciliation and evidence
+
+Required starting commit 15fdbb848f50afcd063befde591bad291d83aba9 verified locally
+and on draft PR #79. Baseline Linux CI 47058434669 / job 144087589807: 690 pass.
+E modifies only contract, contract tests and the two authorized documents.
+All 690 prior methods are preserved; 20 new methods produce 710 total. Targeted
+Windows 120 tests pass. Exact final-head Linux E1 evidence is verified after
+publication and returned in the completion report; no baseline substitution.
+
+D088-01 and AT088-02 reconciled through whole-graph exact-type checks before
+comparisons and fresh canonical encoding, plus sensitive offline regressions.
+F088-03 fixed request serialization is corrected; existing HTTP framing/retry/
+cleanup untouched. F088-10 closes this specific gap with 20 new methods.
+TP-001 fixed scope is enforced; TP-005 valid wire output and HTTP policy remain
+unchanged. R088B-01/02 fixes/tests retained. No dependency/workflow/configuration,
+authorization gate or risk-limit change. The full PR twelve-file scope is retained.
+
+Additional source assessment: caller-controlled __eq__, __str__, numeric,
+container and custom metaclass hooks cannot run during request rejection.
+Every tuple level and leaf type is checked using identity before value inspection.
+Allowed endTime is bounded before arithmetic/formatting; malformed input receives
+literal sanitized codes. This is strict Python input validation, not a sandbox
+for arbitrary Python callers, authenticated source proof or OS enforcement.
+Native isolation/broker/deadline/ACL, full Windows baseline failures, current
+vulnerability evidence and independent review remain the existing residuals.
+
+Code-only recommendation: GO for E remediation conditional on exact-head
+710-test Linux CI, not merge authorization or operational approval. External
+execution remains NO-GO. Operational controls 0/12; independent review incomplete.
