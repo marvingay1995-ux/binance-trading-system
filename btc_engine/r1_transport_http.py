@@ -96,8 +96,8 @@ class IncrementalResponse:
         return bytes(self._body)
 
 
-def _exchange(channel, spec, deadline, clock, accounting, check):
-    """A bounded IO algorithm; tests use byte-channel doubles, never sockets."""
+def _exchange_open(channel, spec, deadline, clock, accounting, check):
+    """Bounded IO only; its caller owns channel cleanup."""
     try:
         accounting.begin_attempt()
         check()
@@ -140,8 +140,50 @@ def _exchange(channel, spec, deadline, clock, accounting, check):
             if isinstance(exc, DeadlineExpired):
                 raise
         raise TransientTimeout("HTTP_TIMEOUT") from exc
+
+
+def _attempt_closes(channels, offset=0):
+    """Attempt every close once; retain only bounded fixed-code evidence.
+
+    None acknowledges the channel API's close contract, not OS verification.
+    Never inspect/format secondary exceptions or call request code here.
+    """
+    failures = []
+    for index, channel in enumerate(channels, offset):
+        try:
+            if channel.close() is not None:
+                failures.append((index, "CLOSE_UNCONFIRMED"))
+        except BaseException:
+            failures.append((index, "CLOSE_FAILED"))
+    return tuple(failures)
+
+
+def _report_cleanup(evidence, primary):
+    if not evidence:
+        return
+    if primary is not None and not isinstance(primary, TransientTimeout):
+        try:
+            BaseException.__setattr__(primary, "cleanup_failures", evidence)
+            return  # the caller's pending bare raise preserves object/traceback
+        except BaseException:
+            pass
+    failure = PolicyError("HTTP_CLEANUP_UNCONFIRMED")
+    failure.cleanup_failures = evidence
+    # A timeout with failed cleanup must cease to be retry-eligible. Preserve it
+    # as cause instead; successful execution must never hide a cleanup failure.
+    raise failure from primary
+
+
+def _exchange(channel, spec, deadline, clock, accounting, check):
+    """Standalone ownership wrapper; no inner/outer double close."""
+    primary = None
+    try:
+        return _exchange_open(channel, spec, deadline, clock, accounting, check)
+    except BaseException as exc:
+        primary = exc
+        raise
     finally:
-        channel.close()
+        _report_cleanup(_attempt_closes((channel,)), primary)
 
 
 def _exchange_sequence(channels, spec, deadline, clock, accounting, check, resolution):
@@ -154,15 +196,27 @@ def _exchange_sequence(channels, spec, deadline, clock, accounting, check, resol
     from .r1_transport_resolver import verify_peer
     if type(channels) is not tuple or not 1 <= len(channels) <= 2:
         raise PolicyError("ATTEMPT_CHANNELS")
+    primary = None
+    close_attempted = 0
+    cleanup_failures = ()
     try:
         for index, channel in enumerate(channels):
             check()
             verify_peer(channel, resolution.answers[0], resolution, clock)
             try:
-                return _exchange(channel,spec,deadline,clock,accounting,check)
+                return _exchange_open(channel,spec,deadline,clock,accounting,check)
             except TransientTimeout as exc:
+                # Release this attempt BEFORE considering retry. A failed close
+                # aborts the sequence; the outer finally still closes unused IO.
+                cleanup_failures += _attempt_closes((channel,), index)
+                close_attempted = index + 1
+                if cleanup_failures:
+                    raise
                 if index + 1 >= len(channels) or not retry_allowed(exc,accounting,deadline,clock):
                     raise
+    except BaseException as exc:
+        primary = exc
+        raise
     finally:
-        for channel in channels:
-            channel.close()
+        cleanup_failures += _attempt_closes(channels[close_attempted:], close_attempted)
+        _report_cleanup(cleanup_failures, primary)

@@ -1,4 +1,4 @@
-# BTC-088A/B code-only implementation and acceptance evidence
+# BTC-088A/B/C code-only implementation and acceptance evidence
 
 ## Scope and recommendation
 
@@ -12,8 +12,15 @@ The owner recovered the original AT088 definitions in the BTC-088B authorization
 Only this document and BTC-088-DEPENDENCY-INVENTORY.md change in BTC-088B;
 runtime, tests, dependencies, configuration and workflows remain unchanged.
 
-Code-only acceptance: **NO-GO due to confirmed exceptional resource-cleanup
-defects R088B-01/02**. The missing-definition blocker is resolved, not deferred.
+BTC-088C verified starting head: f256e3a9ade43d4243832e70b9a19cd313d49e1a.
+C changes only r1_transport_http.py, r1_transport_quarantine.py,
+test_btc088_transport_boundaries.py and these two documents. All 671 prior test
+methods are preserved; 19 new methods bring the total to 690.
+
+Code-only recommendation: **GO for the two C cleanup remediations, conditional
+on exact-head Linux CI verification in the completion report**. This recommends
+code-only remediation; it is not independent security approval or operational GO.
+R088B-01/02 are remediated as detailed below. Acceptance definitions are resolved.
 Operational controls verified: **0/12**. Independent security review:
 **incomplete**. Public resolve/connect/transmit/require_isolation/launch/persist/
 execute still deny unconditionally, before inspecting caller authority arguments.
@@ -25,14 +32,14 @@ No existing authorization gate or risk limit changed.
 |---|---|---|
 | F088-01 | One-shot designated-broker interface, reject mixed/special/duplicate answers, immutable versioned expiring pin, numeric AF_INET/AF_INET6 connection, fixed port, peer checks before/after TLS. | TP-002 code implemented; no native broker installed or DNS executed. Socket constructors replaced with doubles. |
 | F088-02 | PROTOCOL_TLS_CLIENT, CERT_REQUIRED, hostname checking, minimum TLS 1.2, default trust, fixed SNI, HTTP/1.1 ALPN, certificate/peer checks; trust/key-log environment overrides denied. TCP/TLS share two seconds. | TP-003 dormant implementation; no real context/handshake. Doubles test certificate errors, downgrade and peer changes. |
-| F088-03 | Fixed request serialization; split-delimiter incremental parser; cumulative 8192-byte header/body caps; exact 200/JSON/identity/content-length/close framing; duplicates, compression, transfer encoding, trailers, truncation and extra bytes rejected. Two attempts maximum, exact transient timeout only, retained ledger/pin. | TP-001/005 policy/parser evidence passes. PARTIAL cleanup: _exchange_sequence stops closing remaining channels if an earlier close raises (R088B-01). No factory, redirect, proxy or DNS fallback. |
+| F088-03 | Fixed serialization, incremental parser, cumulative caps and timeout-only two-attempt policy retained. C separates request IO from cleanup ownership. Every accepted channel gets one close attempt; failed timeout cleanup prevents retry, and successful IO cannot conceal failed cleanup. | R088B-01 resolved by control-flow inspection and EC regression assertions below. TP-001/005 offline evidence passes; no native verification. |
 | F088-04 | Immutable isolation claim validates Linux unprivileged UID/group, empty environment, fixed resource limits and twelve required capability names. Valid claim explicitly reports enforcement false. | TP-004 fail-closed interface implemented; no native OS isolation/egress/cgroup backend or caller-claim authorization. |
 | F088-05 | Finite monotonic five-second arithmetic; two-second connect/TLS/send, three-second read, cleanup reserve; shutdown/gate checks; supervisor start/wait/exit/result, group terminate/kill/wait/close including failures. | TP-006 substitute-tested. Python cannot preempt a blocking/untruthful backend; no hard deadline or native group-enforcement claim. |
-| F088-06 | Registered-invented-only atomic no-overwrite bundle, private POSIX owner/mode checks, directory-relative no-follow/exclusive operations, 0600 file, fsync, hard-link publish, own-inode cleanup, bounded integrity readback and retained SHA-256. Request/peer/TLS/UTC/clock/commit/session/validation provenance. | TP-007 integrity/provenance evidence passes; PARTIAL failure cleanup: UUID failure after _root leaks the acquired directory descriptor (R088B-02). Windows denies without verified DACL backend; POSIX CI tests use temporary storage. SHA is integrity, not authenticity. |
+| F088-06 | Atomic invented no-overwrite quarantine, private permissions, integrity and provenance retained. C immediately protects the acquired directory with finally before UUID/name/setup work. Existing publication and inode-safe cleanup operations are unchanged. | R088B-02 resolved by ownership inspection and EC assertions below. Windows still fails closed; SHA is integrity, not authenticity. |
 | F088-07 | Invented composition integrates request, broker/pin, TLS policy, streaming, supervisor substitute and quarantine bundle. Native numeric TCP/TLS chain separately implemented. No caller URL/context/factory/authority accepted by fixture entry. | TP-008/009 code-only integration. Native broker/OS worker/authentic quarantine orchestration remains disabled; no public execution bypass. |
 | F088-08 | Import/reload guards for socket/DNS/TLS/process/file-open; public denial and hostile authority; integrated prohibited-execution guards; attempted gate grants and shutdown before broker. | TP-008/009 implemented. Python private helpers and monkeypatching are not an OS boundary. |
 | F088-09 | Companion dependency inventory, static source assessment, toolchain metadata and residual findings register. | TP-010 implemented static assessment; no vulnerability-feed scan or independent review. |
-| F088-10 | 73 new methods; all 598 existing methods retained. Fragmentation, cumulative caps, retry exhaustion, malformed input, certificate/downgrade/peer, worker cleanup failures, atomic publication, integrity, no-overwrite, platform denial, shutdown and gate tests. | Coverage present but incomplete: the existing 671 tests do not cover R088B-01/02. BTC-088B reproductions are ad-hoc offline checks, not added unit tests. |
+| F088-10 | All 671 methods preserved; 19 negative/positive cleanup regressions added (690 total). First/later close failure, primary error preservation, sanitized evidence, no retry after cleanup failure, UUID/name/setup failure and descriptor exact-once assertions now covered. | Both identified coverage gaps closed; not a claim of exhaustive faults or native behavior. |
 
 ## Validation
 
@@ -44,9 +51,9 @@ No existing authorization gate or risk limit changed.
 | TP-002 | Resolver/pin/peer policy implemented with substitutes. | R.validate_answers/RestrictedResolver.lookup/ResolutionPin.validate/verify_peer; AT088-03/04. Designated native broker absent. |
 | TP-003 | Dormant verification/context/SNI policy implemented. | T.validate_policy/_build_context/_wrap_verified/_connect_pinned; AT088-05. No real trust-store or TLS verification executed. |
 | TP-004 | Fail-closed interface only; native enforcement unavailable. | S.validate_capabilities/require_isolation/launch; AT088-08. Declared capabilities do not prove OS filesystem/CPU/memory/process/egress/secret isolation. |
-| TP-005 | Streaming/framing/cumulative caps and retry policy implemented; exceptional closure incomplete. | H.IncrementalResponse/_exchange/_exchange_sequence, C.ByteBudget/retry_allowed; AT088-06/07; R088B-01. |
-| TP-006 | Offline deadline/lifecycle model implemented, not a hard-deadline guarantee. | C.Deadline, S._supervise/_cleanup; LP.test_worker_success_closes, test_stuck_group_escalates, test_terminate_exception_still_kills, test_unkillable_group_rejected and AT088-07/09 (C0/C1). Cleanup resource gaps R088B-01/02 remain. |
-| TP-007 | Invented validation/integrity/provenance implemented; exceptional acquisition cleanup incomplete. | Q.report/_bundle/_persist_invented/_verify_invented and inherited review_invented/_validate_structure; AT088-10; C.failure_record with CA.test_sanitized_failure_metadata. R088B-02 and Windows ACL restriction open. Authentic admission/ingestion disabled. |
+| TP-005 | Parser/cumulative/retry policy retained; exceptional close handling remediated. | H.IncrementalResponse/_exchange_open/_exchange/_exchange_sequence/_attempt_closes/_report_cleanup; C.ByteBudget/retry_allowed; AT088-06/07. |
+| TP-006 | Offline deadline/lifecycle model retained, not a hard-deadline guarantee. | C.Deadline, S._supervise/_cleanup; retained LP lifecycle regressions and AT088-07/09. C closes R088B-01/02 code gaps, not OS timing uncertainty. |
+| TP-007 | Invented validation/integrity/provenance retained; descriptor ownership protected throughout setup/publication. | Q.report/_bundle/_persist_invented/_verify_invented; inherited validators; AT088-10; C.failure_record and CA.test_sanitized_failure_metadata. Windows ACL blocker and disabled authentic admission unchanged. |
 | TP-008 | Existing authority and shutdown boundaries preserved. | G._check_gate, S._check, X.execute/review_fixture; AT088-09/12/15. Future commit/config/scope/expiry/single-use authorization is not installed or granted; its absence cannot be bypassed through a caller claim. |
 | TP-009 | Invented-only harness and fixed production scope retained. | D.test_imports_have_no_execution_side_effects, test_integrated_review_has_no_transport_or_process_execution, test_no_factory_or_destination_override; AT088-02/11. No local endpoint or test trust root executed. |
 | TP-010 | Inventory/static review documented; external-stage vulnerability gate unresolved. | AT088-14 and companion residual register. No current vulnerability-feed scan or independent review; no high/critical-clearance claim. |
@@ -103,8 +110,9 @@ Exact test class aliases: CA = tests/test_btc088_transport_contract.py::BTC088Co
 BC = that file's BTC088Contract; B = tests/test_btc088_transport_boundaries.py::BTC088Boundaries;
 SA = that file's BTC088StreamAdversarial; LP = that file's BTC088LifecycleAndPersistence;
 D = tests/test_btc088_execution_denial.py::BTC088Denial.
-Every named test below is present and passes in C0's job log; C1 must retain the
-same 671 tests. Static Git/documentation checks are identified separately and
+EC = tests/test_btc088_transport_boundaries.py::BTC088ExceptionalCleanup.
+The pre-C named tests pass in C0/C1; the 19 new EC methods are checked in C2.
+C preserves all 671 existing methods and requires all 690 in C2. Static Git/documentation checks are identified separately and
 are not falsely attributed to a unit test or to CI.
 
 | AT | Recovered requirement | Disposition and exact source | Exact test / other evidence |
@@ -115,43 +123,93 @@ are not falsely attributed to a unit test or to CI.
 | AT088-04 | Reject simulated peer mismatches. | PASS. R.pin/verify_peer/_connect_numeric; T._wrap_verified. | BC.test_peer; CA.test_connect_peer_mismatch_closes, test_tls_rebinding_closes (C0/C1). Socket/TLS objects are doubles. |
 | AT088-05 | Reject insecure TLS configurations. | PASS for offline policy. T.validate_policy/_build_context/_wrap_verified/_connect_pinned. | BC.test_tls; CA.test_context_configuration_without_tls, test_trust_override_denied_before_context, test_invalid_certificate_closes, test_negotiated_downgrade_closes, test_handshake_sni_and_peer (C0/C1). Actual trust/chain behavior unverified. |
 | AT088-06 | Reject malformed HTTP framing. | PASS. H.IncrementalResponse._feed/_parse_headers/finish, H.parse. | B.test_framing; SA.test_duplicate_case_and_ambiguous_lengths, test_framing_alternatives_rejected, test_unacceptable_status_never_retryable, test_incomplete_headers, test_every_fragment_boundary (C0/C1). |
-| AT088-07 | Enforce cumulative resource limits offline. | PARTIAL. C.ByteBudget.begin_attempt/add/_validate, Deadline.begin/remaining, retry_allowed; H._exchange/_exchange_sequence; S._supervise/_cleanup. Byte/attempt/deadline policy tests pass, but exceptional channel/descriptor cleanup has confirmed gaps R088B-01/02. | CA.test_ledger_caps, test_ledger_types, test_retry_classification, test_retry_expiry, test_deadline_boundaries, test_deadline_clock_corruption; SA.test_cumulative_headers_across_attempts, test_cumulative_body_across_attempts, test_timeout_preserves_ledger, test_second_timeout_is_terminal; LP.test_stuck_group_escalates, test_unkillable_group_rejected (C0/C1). Additional offline fault injections below demonstrate resource cleanup defects, so no blanket resource pass. |
+| AT088-07 | Enforce cumulative resource limits offline. | PASS for offline code. Existing byte/attempt/deadline controls retained; H._exchange_open separates request IO; _exchange/_exchange_sequence own cleanup using _attempt_closes/_report_cleanup; Q._persist_invented protects the directory immediately. | Retained CA ledger/deadline/retry, SA cumulative/retry and LP lifecycle tests plus all EC regressions below. Exact-head C2 must execute 690. No hard-deadline/native enforcement claim. |
 | AT088-08 | Deny execution when isolation evidence is missing. | PASS. S.require_isolation/launch always deny; validate_capabilities never grants authority, even for a structurally valid claim. | D.test_all_execution_denied; LP.test_claim_is_not_authority, test_all_missing_capabilities, test_platform_privilege_environment_limits (C0/C1). No Linux OS enforcement claim. |
 | AT088-09 | Shutdown and authorization failures prevent execution. | PASS within the public/invented interface. S._check/_supervise; inherited G._check_gate and r1_disabled_market_adapter._check_shutdown; X.review_fixture/execute. | D.test_integrated_shutdown_before_any_broker, test_changed_gate_rejected_before_any_broker; LP.test_shutdown_before_start, test_shutdown_after_start_cleanup; SA.test_check_failure_closes_channel (C0/C1). Cooperative checks are not hard preemption. |
-| AT088-10 | Verify invented quarantine integrity and provenance. | PASS for stated integrity/provenance. Q.report/_bundle/_persist_invented/_read_at/_verify_invented; X.review_fixture. Failure cleanup remains separately defective (R088B-02). | LP.test_complete_invented_provenance, test_atomic_quarantine_or_platform_denial, test_quarantine_integrity_rejects_wrong_digest, test_quarantine_post_publish_failure_cleanup, test_quarantine_rejects_nonregistered_data_before_io, test_invented_integrated_session (C0/C1). POSIX CI exercises persistence; Windows asserts denial. SHA and invented metadata do not attest authentic data. |
+| AT088-10 | Verify invented quarantine integrity and provenance. | PASS for invented integrity/provenance. Q.report/_bundle/_persist_invented/_read_at/_verify_invented; X.review_fixture. C corrects directory ownership while preserving atomic publication/inode checks. | Retained LP integrity/provenance/no-overwrite tests plus EC setup/ownership/pre-existing-byte regressions. POSIX CI exercises persistence; Windows asserts denial. No authenticity attestation. |
 | AT088-11 | No prohibited network side effects during imports or tests. | PASS for reviewed offline harness. Seven transport modules have no top-level transport calls; X.review_fixture uses _InventedBroker/_InventedChannel/_InventedWorker. | D.test_imports_have_no_execution_side_effects and test_integrated_review_has_no_transport_or_process_execution guard socket/DNS/TLS/process constructors. CA.test_numeric_connect_no_resolve, test_combined_numeric_and_tls_without_native_io, test_context_configuration_without_tls use doubles (C0/C1). Not an OS-wide egress attestation or proof about arbitrary future tests. |
 | AT088-12 | External execution remains unconditionally denied. | PASS. R.resolve, T.connect, H.transmit, S.require_isolation/launch, Q.persist, X.execute directly raise PermissionError. | D.test_all_execution_denied, test_denial_never_reads_hostile_authority, test_no_factory_or_destination_override (C0/C1). Python private implementation helpers are not an OS sandbox. |
 | AT088-13 | Only the twelve originally approved files are changed relative to main. | PASS. No source function/unit test applies: exact Git name-set comparison against main 432cc943bc8264380fe323b8814712cd2f911f48. | Seven transport runtime modules, three test_btc088 files and these two documents are the exact twelve-file diff. BTC-088B itself changes only these two documents. C0/C1 test results do not by themselves prove scope. |
 | AT088-14 | Dependency inventory and security findings register are documented. | PASS. docs/BTC-088-DEPENDENCY-INVENTORY.md inventory/static assessment and R088A/R088B register; this crosswalk. | Direct documentation review; no applicable runtime function or unit assertion. C0/C1 validate unchanged code only. No claim of a current vulnerability scan. |
 | AT088-15 | Existing runtime authorization gates remain unchanged. | PASS. G._check_gate, r1_offline_http_response.security_decision, r1_disabled_market_adapter._check_shutdown and other pre-existing gate files are outside the twelve-file diff. | Git content identity against main, and no runtime change in B. D.test_changed_gate_rejected_before_any_broker, test_denial_never_reads_hostile_authority exercise behavior (C0/C1). Unchanged does not mean independently security-approved. |
 
-## BTC-088B newly confirmed defects (no runtime/test edits authorized)
+## BTC-088C control-flow review and fault-injection evidence
 
-R088B-01: H._exchange_sequence, lines 147-169, closes channels in a plain
-finally-loop. If the first close raises, the second is never attempted and the
-cleanup error masks the original failure. Offline reproduction used two ordinary
-Python objects, a check callback raising invented cancellation, a first close
-raising OSError, and a second close recording a call. Observed calls: only
-['first']; expected both. No socket/channel/OS resource was opened. Existing
-tests cover successful closes but not close-failure continuation.
+The B defects and reproductions remain in history at required starting commit
+f256e3a9ade43d4243832e70b9a19cd313d49e1a. B observed first-close failure skipping
+later channels, and UUID failure bypassing directory close. C changes those
+actual paths, not merely their documented disposition.
 
-R088B-02: Q._persist_invented, lines 95-102, acquires the directory via _root,
-then calls uuid.uuid4 before entering try/finally. If UUID generation raises,
-the directory descriptor is not closed. Offline reproduction replaced _root
-with fake integer 123, uuid.uuid4 with an invented OSError, and os.close with a
-recording mock. Observed close calls: zero. No actual descriptor or filesystem
-write was used. Windows normally denies earlier; the latent POSIX path is affected.
+R088B-01: _exchange_open performs bounded IO without closing. _exchange owns its
+single channel; _exchange_sequence owns its validated tuple of one/two channels.
+_attempt_closes catches BaseException per entry and continues all close attempts,
+without request/factory/retry calls. At most two fixed (index, code) records are
+retained: CLOSE_FAILED/CLOSE_UNCONFIRMED. Secondary exceptions are never formatted
+or retained. None acknowledges the close API contract only, not native closure.
 
-These are deterministic code-path defects, not measurements of native behavior.
-No runtime or test fix was made. Suggested next corrective action: a separately
-authorized code/test change that (1) attempts every owned close even if one fails,
-retains useful failure evidence, and (2) immediately protects an acquired directory
-descriptor with finally, including UUID/setup failures; add both negative tests,
-then rerun all 671 plus added regressions and repeat acceptance reconciliation.
+A timed-out attempt is closed before retry consideration. Failed close aborts
+retry while outer finally still attempts unused channels. The ownership cursor
+tracks attempted closes so none repeats. _report_cleanup preserves the primary
+exception identity/traceback with cleanup_failures where possible. A retry-eligible
+TransientTimeout, or an exception unable to accept evidence, is retained as cause
+of a non-retryable PolicyError. Any cleanup failure after successful IO raises
+instead of returning the response. Thus no cleanup error can start another request.
 
-The missing acceptance-definition blocker is resolved. The new cleanup blockers,
-full Windows baseline failures and independent review remain open. Any native
-OS/broker/deadline/ACL measurement or actual transport needs separate authority.
+R088B-02: _persist_invented enters outer try immediately after _root. UUID,
+temporary/final filename preparation, bookkeeping and existing publication/cleanup
+all run inside that guard. The single outer finally closes the owned directory
+once. Preparation failures cannot stat/unlink any path. Existing exclusive create,
+fsync, hard-link no-overwrite, readback and own-inode cleanup operations are
+preserved. Failed descriptor close propagates without an unsafe retry of a
+potentially reused descriptor; an attempt is not a guarantee against OS failure.
+
+Nineteen EC regression methods (offline, all required in C2):
+
+| Method | Required assertions |
+|---|---|
+| test_first_close_failure_still_closes_unused_channel | Both close counts one, unused send zero, attempt count one, fixed evidence. |
+| test_subsequent_close_failure_discards_success | Later close failure raises instead of returning successful response. |
+| test_primary_failure_preserved_with_bounded_secondary_evidence | Primary identity retained, both closes attempted, hostile secondary __str__ unused, evidence bounded. |
+| test_success_closes_every_owned_channel_once | Successful result, exactly one close each. |
+| test_timeout_close_failure_prevents_retry | Primary timeout retained as cause of non-retryable failure, unused send zero. |
+| test_retry_closes_failed_attempt_before_next_send | Clean release precedes second send; two attempts, one close each. |
+| test_both_close_failures_after_timeout_are_retained | Both fixed evidence records; unused send zero. |
+| test_non_acknowledged_close_fails_closed | Non-None close result rejected as unconfirmed. |
+| test_base_exception_during_close_does_not_skip_remaining | Simulated KeyboardInterrupt cannot skip remaining closes. |
+| test_primary_without_evidence_attribute_preserved_as_cause | Read-only exception retained as cause, fixed evidence on wrapper. |
+| test_standalone_exchange_preserves_primary_cleanup_failure | Single-channel primary identity and one close. |
+| test_uuid_failure_closes_directory_once_without_file_io | Fake descriptor closed once; no file create/stat/unlink; original error retained. |
+| test_filename_preparation_failure_closes_directory_once | Concatenation fault closes descriptor once; no file IO/deletion. |
+| test_uuid_attribute_failure_closes_directory_once | UUID hex attribute failure protected. |
+| test_later_setup_failure_closes_directory_without_deletion | Exclusive-open fault closes directory once without deletion. |
+| test_success_closes_file_and_directory_once | Fake success closes file then directory once each. |
+| test_directory_close_failure_is_not_retried | Uncertain descriptor close attempted once, error propagated. |
+| test_root_rejection_has_no_owned_descriptor_to_close | No close after failed acquisition. |
+| test_preexisting_evidence_bytes_survive_no_overwrite | Invented existing bytes unchanged; POSIX no-overwrite/Windows denial. |
+
+### C validation and remaining limits
+
+C baseline C1: [run 47056257151](https://github.com/marvingay1995-ux/binance-trading-system/actions/runs/47056257151),
+job 144080266200, exact head f256e3a9ade43d4243832e70b9a19cd313d49e1a:
+671 Linux tests pass. C targeted Windows: 100 pass (81 retained + 19 new), no
+skips/errors. C2 is the full Linux offline suite at the published C head; its
+exact SHA, run/job IDs and 690-test result are verified after publication and
+returned in the completion report. No Linux-local environment is asserted;
+existing ubuntu-latest CI executes that suite.
+
+Static preservation checks found all 671 previous test-method ASTs unchanged.
+The quarantine publication body, inode-safe exception handler and directory-close
+statement match their prior ASTs; only the ownership guard now encloses setup.
+Regression-sensitivity checks ran the first-close and UUID tests against the
+preserved old modules in memory: both detect the original bugs. No repository
+file was reverted and no native resource was used in those checks. Compilation
+and exact five-file diff checks pass.
+
+The historical full Windows failures remain unchanged evidence, not a claim of
+a fresh complete C Windows pass. Native Linux isolation, broker enforcement,
+hard deadlines, Windows ACL persistence, vulnerability evidence and independent
+review remain open. None is promoted by offline cleanup results. All actual
+socket/DNS/TLS constructor calls remain substituted; only invented data is used.
 
 ## Preserved boundaries
 

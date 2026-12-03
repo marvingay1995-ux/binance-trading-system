@@ -93,48 +93,50 @@ def _persist_invented(root, interval, raw, attempts, *, shutdown, session, commi
     if len(encoded) > 32768:
         raise PolicyError("QUARANTINE_BUNDLE_LIMIT")
     directory = _root(root)
-    temporary = ".btc088-" + uuid.uuid4().hex + ".tmp"
-    final = session + ".json"
-    owned = None
-    published = False
     try:
-        _check_shutdown(shutdown)
-        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-                     0o600, dir_fd=directory)
+        # Ownership is protected before UUID/name preparation can fail.
+        temporary = ".btc088-" + uuid.uuid4().hex + ".tmp"
+        final = session + ".json"
+        owned = None
+        published = False
         try:
-            owned = os.fstat(fd)
-            offset = 0
-            while offset < len(encoded):
-                count = os.write(fd, encoded[offset:])
-                if count <= 0:
-                    raise PolicyError("QUARANTINE_WRITE")
-                offset += count
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        _check_shutdown(shutdown)
-        _check_gate()
-        os.link(temporary, final, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
-        published = True
-        os.unlink(temporary, dir_fd=directory)
-        os.fsync(directory)
-        if _read_at(directory, final) != encoded:
-            raise PolicyError("QUARANTINE_INTEGRITY")
-        _check_shutdown(shutdown)
-        _check_gate()
-        return {"filename":final, "bundle_sha256":hashlib.sha256(encoded).hexdigest(),
-                "persisted":True, "authentic":False, "operationally_verified":False}
-    except BaseException:
-        # Only remove this invocation's inode; never pre-existing evidence.
-        for name in ((final, temporary) if published else (temporary,)):
+            _check_shutdown(shutdown)
+            fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                         0o600, dir_fd=directory)
             try:
-                current = os.stat(name, dir_fd=directory, follow_symlinks=False)
-                if owned is not None and (current.st_dev, current.st_ino) == (owned.st_dev, owned.st_ino):
-                    os.unlink(name, dir_fd=directory)
-            except FileNotFoundError:
-                pass
-        os.fsync(directory)
-        raise
+                owned = os.fstat(fd)
+                offset = 0
+                while offset < len(encoded):
+                    count = os.write(fd, encoded[offset:])
+                    if count <= 0:
+                        raise PolicyError("QUARANTINE_WRITE")
+                    offset += count
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            _check_shutdown(shutdown)
+            _check_gate()
+            os.link(temporary, final, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+            published = True
+            os.unlink(temporary, dir_fd=directory)
+            os.fsync(directory)
+            if _read_at(directory, final) != encoded:
+                raise PolicyError("QUARANTINE_INTEGRITY")
+            _check_shutdown(shutdown)
+            _check_gate()
+            return {"filename":final, "bundle_sha256":hashlib.sha256(encoded).hexdigest(),
+                    "persisted":True, "authentic":False, "operationally_verified":False}
+        except BaseException:
+            # Only remove this invocation's inode; never pre-existing evidence.
+            for name in ((final, temporary) if published else (temporary,)):
+                try:
+                    current = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                    if owned is not None and (current.st_dev, current.st_ino) == (owned.st_dev, owned.st_ino):
+                        os.unlink(name, dir_fd=directory)
+                except FileNotFoundError:
+                    pass
+            os.fsync(directory)
+            raise
     finally:
         os.close(directory)
 

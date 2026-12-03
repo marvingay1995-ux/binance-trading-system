@@ -2,7 +2,8 @@ import unittest
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, patch, call
+from types import SimpleNamespace
 from btc_engine import r1_transport_contract as c
 from btc_engine import r1_restricted_transport as x
 from btc_engine import r1_transport_http as h
@@ -398,3 +399,238 @@ class BTC088LifecycleAndPersistence(unittest.TestCase):
         self.assertEqual(metadata["tls"]["verification"],"offline-substitute-only")
         self.assertFalse(metadata["authentic"])
         self.assertEqual(len(metadata["raw_sha256"]),64)
+
+
+class BTC088ExceptionalCleanup(unittest.TestCase):
+    def channel(self, failure=None):
+        channel = x._InventedChannel(b"[]")
+        channel.send = Mock(wraps=channel.send)
+        channel.recv = Mock(wraps=channel.recv)
+        channel.close = Mock(wraps=channel.close, side_effect=failure)
+        return channel
+
+    def sequence(self, channels, check=lambda:None, ledger=None):
+        from btc_engine.r1_transport_resolver import ResolutionPin
+        return h._exchange_sequence(channels,c.build("1h",1440006000),c.Deadline(0,5),
+            lambda:0,ledger if ledger is not None else c.ByteBudget(),check,ResolutionPin(("8.8.8.8",),5))
+
+    def test_first_close_failure_still_closes_unused_channel(self):
+        first,second = self.channel(OSError("invented sensitive error")),self.channel()
+        ledger = c.ByteBudget()
+        with self.assertRaises(c.PolicyError) as caught:
+            self.sequence((first,second),ledger=ledger)
+        self.assertEqual(str(caught.exception),"HTTP_CLEANUP_UNCONFIRMED")
+        self.assertEqual(caught.exception.cleanup_failures,((0,"CLOSE_FAILED"),))
+        first.close.assert_called_once_with()
+        second.close.assert_called_once_with()
+        second.send.assert_not_called()
+        self.assertEqual(ledger.attempts,1)
+
+    def test_subsequent_close_failure_discards_success(self):
+        first,second = self.channel(),self.channel(OSError("invented"))
+        with self.assertRaises(c.PolicyError) as caught:
+            self.sequence((first,second))
+        self.assertEqual(caught.exception.cleanup_failures,((1,"CLOSE_FAILED"),))
+        first.close.assert_called_once_with()
+        second.close.assert_called_once_with()
+        second.send.assert_not_called()
+
+    def test_primary_failure_preserved_with_bounded_secondary_evidence(self):
+        primary = PermissionError("invented shutdown")
+        class HostileError(Exception):
+            def __str__(self):
+                raise AssertionError("secondary error must not be formatted")
+        channels = (self.channel(HostileError()),self.channel(HostileError()))
+        def deny():
+            raise primary
+        with self.assertRaises(PermissionError) as caught:
+            self.sequence(channels,check=deny)
+        self.assertIs(caught.exception,primary)
+        self.assertEqual(primary.cleanup_failures,((0,"CLOSE_FAILED"),(1,"CLOSE_FAILED")))
+        self.assertLess(len(repr(primary.cleanup_failures)),100)
+        for channel in channels:
+            channel.close.assert_called_once_with()
+            channel.send.assert_not_called()
+
+    def test_success_closes_every_owned_channel_once(self):
+        first,second = self.channel(),self.channel()
+        self.assertEqual(self.sequence((first,second)),b"[]")
+        first.close.assert_called_once_with()
+        second.close.assert_called_once_with()
+        second.send.assert_not_called()
+
+    def test_timeout_close_failure_prevents_retry(self):
+        first,second = self.channel(OSError("invented")),self.channel()
+        first.recv.side_effect = TimeoutError("invented")
+        ledger = c.ByteBudget()
+        with self.assertRaises(c.PolicyError) as caught:
+            self.sequence((first,second),ledger=ledger)
+        self.assertIsInstance(caught.exception.__cause__,c.TransientTimeout)
+        self.assertFalse(c.retry_allowed(caught.exception,ledger,c.Deadline(0,5),lambda:0))
+        self.assertEqual(ledger.attempts,1)
+        second.send.assert_not_called()
+        first.close.assert_called_once_with()
+        second.close.assert_called_once_with()
+
+    def test_retry_closes_failed_attempt_before_next_send(self):
+        first,second = self.channel(),self.channel()
+        first.recv.side_effect = TimeoutError("invented")
+        send = second.send
+        def second_send(payload):
+            first.close.assert_called_once_with()
+            return send(payload)
+        second.send = Mock(side_effect=second_send)
+        ledger = c.ByteBudget()
+        self.assertEqual(self.sequence((first,second),ledger=ledger),b"[]")
+        self.assertEqual(ledger.attempts,2)
+        first.close.assert_called_once_with()
+        second.close.assert_called_once_with()
+
+    def test_both_close_failures_after_timeout_are_retained(self):
+        first,second = self.channel(OSError()),self.channel(OSError())
+        first.recv.side_effect = TimeoutError()
+        with self.assertRaises(c.PolicyError) as caught:
+            self.sequence((first,second))
+        self.assertEqual(caught.exception.cleanup_failures,((0,"CLOSE_FAILED"),(1,"CLOSE_FAILED")))
+        second.send.assert_not_called()
+
+    def test_non_acknowledged_close_fails_closed(self):
+        first,second = self.channel(),self.channel()
+        first.close = Mock(return_value=True)
+        with self.assertRaises(c.PolicyError) as caught:
+            self.sequence((first,second))
+        self.assertEqual(caught.exception.cleanup_failures,((0,"CLOSE_UNCONFIRMED"),))
+        second.close.assert_called_once_with()
+
+    def test_base_exception_during_close_does_not_skip_remaining(self):
+        first,second = self.channel(KeyboardInterrupt()),self.channel()
+        with self.assertRaises(c.PolicyError):
+            self.sequence((first,second))
+        second.close.assert_called_once_with()
+
+    def test_primary_without_evidence_attribute_preserved_as_cause(self):
+        class ReadonlyError(Exception):
+            @property
+            def cleanup_failures(self):
+                return ()
+        primary = ReadonlyError("invented")
+        def deny():
+            raise primary
+        with self.assertRaises(c.PolicyError) as caught:
+            self.sequence((self.channel(OSError()),self.channel()),check=deny)
+        self.assertIs(caught.exception.__cause__,primary)
+        self.assertEqual(caught.exception.cleanup_failures,((0,"CLOSE_FAILED"),))
+
+    def test_standalone_exchange_preserves_primary_cleanup_failure(self):
+        primary = ValueError("invented primary")
+        channel = self.channel(OSError())
+        def deny():
+            raise primary
+        with self.assertRaises(ValueError) as caught:
+            h._exchange(channel,c.build("1h",1440006000),c.Deadline(0,5),lambda:0,c.ByteBudget(),deny)
+        self.assertIs(caught.exception,primary)
+        self.assertEqual(primary.cleanup_failures,((0,"CLOSE_FAILED"),))
+        channel.close.assert_called_once_with()
+
+    def fake_os(self):
+        # No real descriptor, path or OS operation: portable fault-injection model.
+        return SimpleNamespace(O_WRONLY=1,O_CREAT=2,O_EXCL=4,O_NOFOLLOW=8,
+            open=Mock(return_value=456),close=Mock(return_value=None),
+            stat=Mock(side_effect=FileNotFoundError()),fstat=Mock(return_value=SimpleNamespace(st_dev=1,st_ino=2)),
+            write=Mock(side_effect=lambda fd,body:len(body)),fsync=Mock(),link=Mock(),unlink=Mock())
+
+    def persist_args(self):
+        raw = invented_fixture("1h",1440006000)
+        return ("unused","1h",raw,((0,0,0,100,len(raw),"success"),))
+
+    def persist(self):
+        return q._persist_invented(*self.persist_args(),shutdown=OfflineShutdown(),session="a"*32,commit="b"*40)
+
+    def test_uuid_failure_closes_directory_once_without_file_io(self):
+        system = self.fake_os()
+        primary = OSError("invented UUID failure")
+        with patch.object(q,"os",system),patch.object(q,"_root",return_value=123), \
+             patch.object(q.uuid,"uuid4",side_effect=primary):
+            with self.assertRaises(OSError) as caught:
+                self.persist()
+        self.assertIs(caught.exception,primary)
+        system.close.assert_called_once_with(123)
+        system.open.assert_not_called()
+        system.stat.assert_not_called()
+        system.unlink.assert_not_called()
+
+    def test_filename_preparation_failure_closes_directory_once(self):
+        system = self.fake_os()
+        with patch.object(q,"os",system),patch.object(q,"_root",return_value=123), \
+             patch.object(q.uuid,"uuid4",return_value=SimpleNamespace(hex=object())):
+            with self.assertRaises(TypeError):
+                self.persist()
+        system.close.assert_called_once_with(123)
+        system.open.assert_not_called()
+        system.unlink.assert_not_called()
+
+    def test_uuid_attribute_failure_closes_directory_once(self):
+        class Token:
+            @property
+            def hex(self):
+                raise RuntimeError("invented preparation failure")
+        system = self.fake_os()
+        with patch.object(q,"os",system),patch.object(q,"_root",return_value=123), \
+             patch.object(q.uuid,"uuid4",return_value=Token()),self.assertRaises(RuntimeError):
+            self.persist()
+        system.close.assert_called_once_with(123)
+        system.open.assert_not_called()
+
+    def test_later_setup_failure_closes_directory_without_deletion(self):
+        system = self.fake_os()
+        primary = OSError("invented open failure")
+        system.open.side_effect = primary
+        with patch.object(q,"os",system),patch.object(q,"_root",return_value=123):
+            with self.assertRaises(OSError) as caught:
+                self.persist()
+        self.assertIs(caught.exception,primary)
+        system.close.assert_called_once_with(123)
+        system.unlink.assert_not_called()
+
+    def test_success_closes_file_and_directory_once(self):
+        system = self.fake_os()
+        args = self.persist_args()
+        encoded = q._bundle(args[1],args[2],args[3],OfflineShutdown(),"a"*32,"b"*40)
+        with patch.object(q,"os",system),patch.object(q,"_root",return_value=123), \
+             patch.object(q,"_read_at",return_value=encoded):
+            result = self.persist()
+        self.assertTrue(result["persisted"])
+        self.assertEqual(system.close.call_args_list,[call(456),call(123)])
+        system.link.assert_called_once()
+
+    def test_directory_close_failure_is_not_retried(self):
+        system = self.fake_os()
+        system.close.side_effect = OSError("invented uncertain close")
+        with patch.object(q,"os",system),patch.object(q,"_root",return_value=123), \
+             patch.object(q.uuid,"uuid4",side_effect=ValueError("invented setup")),self.assertRaises(OSError):
+            self.persist()
+        system.close.assert_called_once_with(123)
+        system.unlink.assert_not_called()
+
+    def test_root_rejection_has_no_owned_descriptor_to_close(self):
+        system = self.fake_os()
+        with patch.object(q,"os",system),patch.object(q,"_root",side_effect=PermissionError("invented denial")), \
+             self.assertRaises(PermissionError):
+            self.persist()
+        system.close.assert_not_called()
+        system.open.assert_not_called()
+
+    def test_preexisting_evidence_bytes_survive_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.chmod(root,0o700)
+            final = Path(root)/("a"*32+".json")
+            final.write_bytes(b"INVENTED EXISTING EVIDENCE")
+            args = self.persist_args()
+            if os.name != "posix":
+                with self.assertRaises(PermissionError):
+                    q._persist_invented(root,*args[1:],shutdown=OfflineShutdown(),session="a"*32,commit="b"*40)
+            else:
+                with self.assertRaises(FileExistsError):
+                    q._persist_invented(root,*args[1:],shutdown=OfflineShutdown(),session="a"*32,commit="b"*40)
+            self.assertEqual(final.read_bytes(),b"INVENTED EXISTING EVIDENCE")
+            self.assertEqual(list(Path(root).iterdir()),[final])

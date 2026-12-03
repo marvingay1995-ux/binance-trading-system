@@ -1,4 +1,4 @@
-# BTC-088A/B dependency inventory and static assessment
+# BTC-088A/B/C dependency inventory and static assessment
 
 No new third-party dependency, manifest or workflow. Standard-library inventory:
 
@@ -12,7 +12,7 @@ No new third-party dependency, manifest or workflow. Standard-library inventory:
 | Quarantine | base64, hashlib, json, os, stat, uuid; existing invented validator: restricted POSIX temporary evidence, Windows denial. |
 | Composition | hashlib, json and transport modules: invented broker/channel/worker only. |
 | Transitive helpers | threading.Event, decimal.Decimal, JSON/schema/gate modules; unchanged. |
-| Tests | unittest/mock, importlib, tempfile, pathlib, os; socket/ssl/process modules for guards/doubles only. |
+| Tests | unittest/mock, importlib, tempfile, pathlib, os, types.SimpleNamespace; socket/ssl/process modules for guards/doubles only. |
 | Existing CI | GitHub Actions checkout/setup-python, Python 3.12, unittest on ubuntu-latest; unchanged. |
 
 Local toolchain metadata: CPython 3.12.16, MSC v.1944 AMD64;
@@ -46,7 +46,7 @@ external stage needs current dependency/runtime/trust-store vulnerability eviden
 
 | ID | State | Limitation / corrective action |
 |---|---|---|
-| R088A-01 | RESOLVED by BTC-088B | Owner supplied all fifteen original acceptance definitions. Exact function/test/Git/CI crosswalk in BTC-088-IMPLEMENTATION.md replaces every unavailable-definition disposition; 14 PASS, AT088-07 PARTIAL. Resolution does not close newly found code defects or authorize operation. |
+| R088A-01 | RESOLVED by BTC-088B | Owner recovered all fifteen definitions; C crosswalk records all fifteen offline properties PASS, with operational limitations retained. This does not grant operation or independent security approval. |
 | R088A-02 | Platform blocker, fail closed | No native broker or attested isolation/egress/resource/secret-stripping backend. launch/require_isolation always deny. |
 | R088A-03 | Windows blocker, fail closed | Standard-library implementation has no verified restrictive DACL/directory-handle backend. Persistence denies before opening root. |
 | R088A-04 | Operational blocker | Python cannot preempt stalled native/backend IO; no measured hard deadline/group cleanup guarantee. |
@@ -55,30 +55,40 @@ external stage needs current dependency/runtime/trust-store vulnerability eviden
 | R088A-07 | Deliberate restriction | Only invented in-process composition enabled. Native authentic end-to-end broker/isolated worker/quarantine orchestration disabled. |
 | R088A-08 | Integrity limitation | Owner/kernel compromise defeats private files/checksum. Commit/session labels syntax-checked, not cryptographic revision attestation. |
 | R088A-09 | OS failure limitation | fsync/unlink/close errors propagate; failed/unresponsive filesystems can retain partial/published artifacts. Own-inode cleanup is best effort, not an OS-failure durability guarantee. |
-| R088B-01 | Medium code defect / OPEN; code-only acceptance blocker | r1_transport_http._exchange_sequence finally-loop aborts on first close exception, leaving later channels unclosed and masking original failure. Confirmed with offline recording objects (only first close called). Separate authorized remediation must attempt all closes despite errors and add a negative regression. No runtime/test changes in B. |
-| R088B-02 | Medium code defect / OPEN; code-only acceptance blocker | r1_transport_quarantine._persist_invented acquires _root before UUID generation and before try/finally. UUID exception leaks the directory descriptor. Confirmed with fake descriptor/UUID exception/close mock (zero close calls), no native IO. Separate authorized remediation must protect ownership immediately and add fault-injection regression. No runtime/test changes in B. |
+| R088B-01 | RESOLVED in C, code-only | HTTP IO and close ownership separated. Every accepted channel receives one close attempt even after BaseException; primary failure/evidence retained, timeout cleanup failure prevents retry, successful IO cannot hide failed cleanup. EC close/no-retry/sanitization regressions and explicit control-flow review support resolution, not merely green CI. Native close guarantees unverified. |
+| R088B-02 | RESOLVED in C, code-only | Directory ownership immediately protected by outer finally across UUID/name/setup/publication. Exact-once close assertions cover faults and success; atomic no-overwrite/inode-safe block retained. Windows still denies. No unsafe retry after OS close error. |
 
-## BTC-088B reconciliation status
+## BTC-088C remediation evidence and residual limits
 
-Verified starting head aa49b78eda1cb70b7a32b041dc293adccb60c7c5; Linux baseline
-671 passing tests, run 47050433272, job 144060735553. B changes only the two
-authorized documentation files; no new dependency, runtime/test/configuration/
-workflow change, data collection or operational test. The final exact-head
-671-test CI run/job are verified after publication and returned in the completion
-report; baseline evidence must not be substituted for final-head CI.
+Required starting head f256e3a9ade43d4243832e70b9a19cd313d49e1a verified locally
+and on existing draft PR #79. Baseline Linux run 47056257151 / job 144080266200:
+671 pass. Only the five C-authorized files change; no dependency, configuration,
+workflow, existing gate or risk-limit change. Original 671 test methods retained;
+19 new methods produce 690 total, including 100 BTC-088 target methods passing
+on Windows. Exact-head Linux C2 evidence is verified after publication and
+returned with the final SHA/run/job IDs in the completion report.
 
-The two new findings are concrete exceptional cleanup paths, distinct from
-R088A-09's unavoidable OS-failure/durability limitation. No resource was actually
-opened in the B fault-injection checks. Existing 671 unit tests pass without
-covering these two failures; green CI is not proof of their absence. AT088-07
-therefore remains PARTIAL despite passing byte/attempt/deadline tests.
+F088-03 exceptional HTTP cleanup and F088-06 early descriptor ownership are
+remediated by inspected control-flow changes. F088-10 now has both missing
+negative regressions plus positive/exact-once/no-retry/evidence tests. AT088-07
+is PASS for offline resource policy and cleanup. Full method/evidence crosswalk
+is in BTC-088-IMPLEMENTATION.md.
 
-F088-03 and F088-06 remain partial for exceptional cleanup; F088-10 has these
-negative coverage gaps. Other code-only findings/TP mappings retain their
-documented limits. Native Linux isolation, resolver broker, hard deadlines,
-Windows ACL restrictions, the full Windows baseline failures and the lack of a
-current vulnerability scan/independent review are preserved, not waived.
+HTTP cleanup retains only at most two fixed index/code records, never secondary
+exception text/objects. Primary failures retain identity where possible, otherwise
+explicit cause; timeout plus cleanup failure becomes non-retryable. A successful
+close API acknowledgment is not independent proof of native resource release.
+Blocking/untruthful backends and OS close/fsync/unlink failures remain R088A-04/09;
+cleanup cannot preempt them or promise physical closure/durability. Descriptor
+close is attempted once to avoid unsafe reuse after an uncertain failure.
 
-Operational controls verified: 0/12. Independent review incomplete.
-Code-only acceptance: NO-GO due to R088B-01/02; recovered acceptance definitions
-are fully reconciled, not missing. Independent review remains incomplete.
+Native Linux isolation, broker implementation, hard-deadline uncertainty, Windows
+ACL restrictions, the inherited Windows baseline failures, vulnerability evidence
+and independent security review remain open. No critical/high-clearance or
+operational-security claim is made. All public external entry points still deny;
+no runtime authority/trading limits changed or prohibited operation executed.
+
+Operational controls verified: 0/12. Independent security review: incomplete.
+Code-only recommendation: GO for the two C remediations conditional on verified
+exact-head 690-test Linux CI, not operational approval. Native/external execution
+remains NO-GO and requires separately authorized work and review.
