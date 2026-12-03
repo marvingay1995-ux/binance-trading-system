@@ -4,6 +4,7 @@ import ipaddress
 import json
 import re
 from decimal import Decimal
+from .r1_integrated_offline_boundary import _check_gate
 
 def request(interval, now_ms, uncertainty_ms=0):
     if type(interval) is not str or interval not in ("1h", "4h"):
@@ -22,6 +23,9 @@ def public_address(value):
     if type(value) is not str or "%" in value:
         raise ValueError("address")
     a = ipaddress.ip_address(value)
+    excluded = ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3") if a.version == 4 else ("2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20")
+    if any(a in ipaddress.ip_network(n) for n in excluded) or (a.version == 6 and a not in ipaddress.ip_network("2000::/3")):
+        raise ValueError("special address")
     if (not a.is_global or a.is_multicast or a.is_reserved or a.is_loopback
             or a.is_link_local or a.is_unspecified or a.is_private
             or (a.version == 6 and (a.is_site_local or a.ipv4_mapped is not None
@@ -36,17 +40,17 @@ def _decimal(v):
         raise ValueError("decimal")
     return Decimal(v)
 
-def invented_fixture(interval, now_ms):
-    req = request(interval, now_ms)
+def invented_fixture(interval, now_ms, uncertainty_ms=0):
+    req = request(interval, now_ms, uncertainty_ms)
     end = req[4][-1][1]
     p = 3600000 if interval == "1h" else 14400000
     return json.dumps([[end-(3-i)*p+1, "100", "103", "99", "102", "2",
                         end-(2-i)*p, "204", 4, "1", "102", "0"]
                        for i in range(3)], separators=(",", ":")).encode("ascii")
 
-def _validate_structure(raw, interval, now_ms):
+def _validate_structure(raw, interval, now_ms, uncertainty_ms=0):
     """Untrusted structural utility; never authentic admission."""
-    req = request(interval, now_ms)
+    req = request(interval, now_ms, uncertainty_ms)
     end = req[4][-1][1]
     p = 3600000 if interval == "1h" else 14400000
     if type(raw) is not bytes or not 0 < len(raw) <= 8192:
@@ -66,17 +70,20 @@ def _validate_structure(raw, interval, now_ms):
             raise ValueError("OHLC/volume")
     return len(rows)
 
-def simulate_budget(attempts):
+def simulate_budget(attempts, *, retry_delay_ms=0, cleanup_ms=0):
     """Caller-supplied invented measurements, not measured transport."""
     if type(attempts) is not tuple or not 1 <= len(attempts) <= 2:
         raise ValueError("attempts")
-    total = body = headers = 0
+    if any(type(x) is not int or not 0 <= x <= 5000 for x in (retry_delay_ms, cleanup_ms)) or (len(attempts) == 1 and retry_delay_ms):
+        raise ValueError("overhead")
+    total, body, headers = retry_delay_ms + cleanup_ms, 0, 0
     for i, a in enumerate(attempts):
         if type(a) is not tuple or len(a) != 6:
             raise ValueError("attempt")
         dns, connect, read, hb, bb, outcome = a
         if (any(type(x) is not int or x < 0 for x in a[:5])
                 or connect > 2000 or read > 3000
+                or type(outcome) is not str or (outcome == "success" and (hb == 0 or bb == 0))
                 or outcome != ("success" if i == len(attempts)-1 else "timeout")):
             raise ValueError("attempt policy")
         total += dns+connect+read
@@ -86,19 +93,36 @@ def simulate_budget(attempts):
         raise ValueError("cumulative budget")
     return total, body, headers
 
-def review_invented(interval, now_ms, raw, attempts, *, shutdown):
+def _registered_bytes(interval):
+    if interval == "1h":
+        return b'[[1429200000,"100","103","99","102","2",1432799999,"204",4,"1","102","0"],[1432800000,"100","103","99","102","2",1436399999,"204",4,"1","102","0"],[1436400000,"100","103","99","102","2",1439999999,"204",4,"1","102","0"]]'
+    if interval == "4h":
+        return b'[[1396800000,"100","103","99","102","2",1411199999,"204",4,"1","102","0"],[1411200000,"100","103","99","102","2",1425599999,"204",4,"1","102","0"],[1425600000,"100","103","99","102","2",1439999999,"204",4,"1","102","0"]]'
+    raise ValueError("interval")
+
+
+def review_invented(interval, now_ms, raw, attempts, *, shutdown, uncertainty_ms=0,
+                    retry_delay_ms=0, cleanup_ms=0):
     if shutdown is not False:
         raise PermissionError("shutdown")
-    expected = invented_fixture(interval, now_ms)
+    _check_gate()
+    request(interval, now_ms, uncertainty_ms)
+    if now_ms != 14400000 * 100 + 6000:
+        raise PermissionError("unregistered clock")
+    # Fixed literal fixture bytes, independent of the generator.
+    expected = _registered_bytes(interval)
     if type(raw) is not bytes or raw != expected:
         raise PermissionError("invented bytes only")
-    elapsed, size, headers = simulate_budget(attempts)
+    elapsed, size, headers = simulate_budget(attempts, retry_delay_ms=retry_delay_ms, cleanup_ms=cleanup_ms)
     if attempts[-1][4] != len(raw):
         raise ValueError("body accounting")
-    count = _validate_structure(raw, interval, now_ms)
+    count = _validate_structure(raw, interval, now_ms, uncertainty_ms)
+    _check_gate()
+    if shutdown is not False:
+        raise PermissionError("shutdown")
     return {"synthetic_only": True, "network_authorized": False,
             "authentic_data_authorized": False, "order_authorized": False,
-            "interval": interval, "end_time": request(interval, now_ms)[4][-1][1],
+            "interval": interval, "end_time": request(interval, now_ms, uncertainty_ms)[4][-1][1],
             "sha256": hashlib.sha256(raw).hexdigest(), "rows": count,
             "simulated_ms": elapsed, "simulated_bytes": size,
             "simulated_header_bytes": headers}
