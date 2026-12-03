@@ -3,6 +3,7 @@ import hashlib
 import ipaddress
 import json
 import re
+from threading import Event
 from decimal import Decimal
 from .r1_integrated_offline_boundary import _check_gate
 
@@ -101,10 +102,28 @@ def _registered_bytes(interval):
     raise ValueError("interval")
 
 
+class OfflineShutdown:
+    """Cooperative, one-way in-process cancellation; not a hard interrupt."""
+    def __init__(self):
+        self._event = Event()
+
+    def request_stop(self):
+        self._event.set()
+
+    def stopped(self):
+        return self._event.is_set()
+
+
+def _check_shutdown(shutdown):
+    if shutdown is False:
+        return  # Legacy offline callers have no dynamic cancellation source.
+    if type(shutdown) is not OfflineShutdown or shutdown.stopped() is not False:
+        raise PermissionError("shutdown")
+
+
 def review_invented(interval, now_ms, raw, attempts, *, shutdown, uncertainty_ms=0,
                     retry_delay_ms=0, cleanup_ms=0):
-    if shutdown is not False:
-        raise PermissionError("shutdown")
+    _check_shutdown(shutdown)
     _check_gate()
     request(interval, now_ms, uncertainty_ms)
     if now_ms != 14400000 * 100 + 6000:
@@ -117,15 +136,15 @@ def review_invented(interval, now_ms, raw, attempts, *, shutdown, uncertainty_ms
     if attempts[-1][4] != len(raw):
         raise ValueError("body accounting")
     count = _validate_structure(raw, interval, now_ms, uncertainty_ms)
-    _check_gate()
-    if shutdown is not False:
-        raise PermissionError("shutdown")
-    return {"synthetic_only": True, "network_authorized": False,
+    report = {"synthetic_only": True, "network_authorized": False,
             "authentic_data_authorized": False, "order_authorized": False,
             "interval": interval, "end_time": request(interval, now_ms, uncertainty_ms)[4][-1][1],
             "sha256": hashlib.sha256(raw).hexdigest(), "rows": count,
             "simulated_ms": elapsed, "simulated_bytes": size,
             "simulated_header_bytes": headers}
+    _check_gate()
+    _check_shutdown(shutdown)
+    return report
 
 def execute_external(*args, **kwargs):
     raise PermissionError("BTC-086 external execution denied")
