@@ -1,4 +1,4 @@
-# BTC-088A dependency inventory and static assessment
+# BTC-088A/B dependency inventory and static assessment
 
 No new third-party dependency, manifest or workflow. Standard-library inventory:
 
@@ -46,7 +46,7 @@ external stage needs current dependency/runtime/trust-store vulnerability eviden
 
 | ID | State | Limitation / corrective action |
 |---|---|---|
-| R088A-01 | Acceptance blocker | Exact AT088 definitions unavailable; recover and reconcile all fifteen. |
+| R088A-01 | RESOLVED by BTC-088B | Owner supplied all fifteen original acceptance definitions. Exact function/test/Git/CI crosswalk in BTC-088-IMPLEMENTATION.md replaces every unavailable-definition disposition; 14 PASS, AT088-07 PARTIAL. Resolution does not close newly found code defects or authorize operation. |
 | R088A-02 | Platform blocker, fail closed | No native broker or attested isolation/egress/resource/secret-stripping backend. launch/require_isolation always deny. |
 | R088A-03 | Windows blocker, fail closed | Standard-library implementation has no verified restrictive DACL/directory-handle backend. Persistence denies before opening root. |
 | R088A-04 | Operational blocker | Python cannot preempt stalled native/backend IO; no measured hard deadline/group cleanup guarantee. |
@@ -55,6 +55,30 @@ external stage needs current dependency/runtime/trust-store vulnerability eviden
 | R088A-07 | Deliberate restriction | Only invented in-process composition enabled. Native authentic end-to-end broker/isolated worker/quarantine orchestration disabled. |
 | R088A-08 | Integrity limitation | Owner/kernel compromise defeats private files/checksum. Commit/session labels syntax-checked, not cryptographic revision attestation. |
 | R088A-09 | OS failure limitation | fsync/unlink/close errors propagate; failed/unresponsive filesystems can retain partial/published artifacts. Own-inode cleanup is best effort, not an OS-failure durability guarantee. |
+| R088B-01 | Medium code defect / OPEN; code-only acceptance blocker | r1_transport_http._exchange_sequence finally-loop aborts on first close exception, leaving later channels unclosed and masking original failure. Confirmed with offline recording objects (only first close called). Separate authorized remediation must attempt all closes despite errors and add a negative regression. No runtime/test changes in B. |
+| R088B-02 | Medium code defect / OPEN; code-only acceptance blocker | r1_transport_quarantine._persist_invented acquires _root before UUID generation and before try/finally. UUID exception leaks the directory descriptor. Confirmed with fake descriptor/UUID exception/close mock (zero close calls), no native IO. Separate authorized remediation must protect ownership immediately and add fault-injection regression. No runtime/test changes in B. |
+
+## BTC-088B reconciliation status
+
+Verified starting head aa49b78eda1cb70b7a32b041dc293adccb60c7c5; Linux baseline
+671 passing tests, run 47050433272, job 144060735553. B changes only the two
+authorized documentation files; no new dependency, runtime/test/configuration/
+workflow change, data collection or operational test. The final exact-head
+671-test CI run/job are verified after publication and returned in the completion
+report; baseline evidence must not be substituted for final-head CI.
+
+The two new findings are concrete exceptional cleanup paths, distinct from
+R088A-09's unavoidable OS-failure/durability limitation. No resource was actually
+opened in the B fault-injection checks. Existing 671 unit tests pass without
+covering these two failures; green CI is not proof of their absence. AT088-07
+therefore remains PARTIAL despite passing byte/attempt/deadline tests.
+
+F088-03 and F088-06 remain partial for exceptional cleanup; F088-10 has these
+negative coverage gaps. Other code-only findings/TP mappings retain their
+documented limits. Native Linux isolation, resolver broker, hard deadlines,
+Windows ACL restrictions, the full Windows baseline failures and the lack of a
+current vulnerability scan/independent review are preserved, not waived.
 
 Operational controls verified: 0/12. Independent review incomplete.
-Code-only acceptance: NO-GO pending exact acceptance evidence and independent review.
+Code-only acceptance: NO-GO due to R088B-01/02; recovered acceptance definitions
+are fully reconciled, not missing. Independent review remains incomplete.
